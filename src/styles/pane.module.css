@@ -1,0 +1,4 @@
+/* Add to App.module.css — pane wrappers */
+.pane {
+  flex: 1; overflow-y: auto; padding: 20px;
+}
