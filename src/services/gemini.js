@@ -1,5 +1,6 @@
 // src/services/gemini.js
 import { GoogleGenerativeAI } from '@google/generative-ai'
+import { formatViews } from './youtube'
 
 const API_KEY = import.meta.env.VITE_GEMINI_API_KEY
 const MODEL_NAME = 'gemini-2.5-flash'
@@ -159,20 +160,86 @@ Forneça:
   return callGemini(system, user)
 }
 
-// ── Chat livre com Gemini ──────────────────────────────────────────────────
-export async function chatWithGemini(history) {
+// ── Ask Canal (Analytics) ─────────────────────────────────────────────────
+export async function chatWithChannelAI(history, channelContext = {}) {
   if (!API_KEY) throw new Error('VITE_GEMINI_API_KEY não configurada no .env')
+
+  const { stats, videos = [], niche = 'Roblox' } = channelContext
+  const subs   = stats?.statistics?.subscriberCount ?? '?'
+  const views  = stats?.statistics?.viewCount ?? '?'
+  const name   = stats?.snippet?.title ?? 'canal'
+
+  const videoLines = videos.slice(0, 30).map((v, i) =>
+    `${i + 1}. "${v.title}" | Views: ${formatViews(v.views)} | Engaj: ${v.engagement}% | Dur: ${v.durationFormatted} | ${new Date(v.publishedAt).toLocaleDateString('pt-BR')}`
+  ).join('\n')
+
+  const systemInstruction = `Você é um analista especialista do canal "${name}" no YouTube (nicho: ${niche}).
+Responda sempre em português brasileiro de forma direta e prática.
+
+DADOS DO CANAL:
+- Inscritos: ${formatViews(subs)}
+- Views totais: ${formatViews(views)}
+- Vídeos analisados: ${videos.length}
+
+ÚLTIMOS VÍDEOS (ordenados por data, mais recente primeiro):
+${videoLines || 'Nenhum vídeo carregado ainda.'}
+
+Use esses dados para responder perguntas sobre performance, padrões, sugestões de melhoria e estratégia.`
+
+  const genAI = new GoogleGenerativeAI(API_KEY)
+  const model = genAI.getGenerativeModel({ model: MODEL_NAME, systemInstruction })
+
+  const trimmed    = history.slice(0, -1)
+  const firstUser  = trimmed.findIndex(m => m.role === 'user')
+  const apiHistory = firstUser >= 0 ? trimmed.slice(firstUser) : []
+
+  const chat = model.startChat({
+    history: apiHistory.map(m => ({ role: m.role, parts: m.parts })),
+    generationConfig: { temperature: 0.75, maxOutputTokens: 1500 },
+  })
+
+  const last   = history[history.length - 1]
+  const result = await chat.sendMessage(last.parts)
+  return result.response.text()
+}
+
+// ── Chat livre com Gemini ──────────────────────────────────────────────────
+export async function chatWithGemini(history, context = {}) {
+  if (!API_KEY) throw new Error('VITE_GEMINI_API_KEY não configurada no .env')
+
+  const { videos = [], keywords = [], game = 'Roblox', regionCode = 'BR' } = context
+
+  let videoContext = ''
+  if (videos.length > 0) {
+    const top = videos.slice(0, 20)
+    const lines = top.map((v, i) =>
+      `${i + 1}. "${v.title}" | Canal: ${v.channel} | Views: ${formatViews(v.views)} | Engaj: ${v.engagement}% | Duração: ${v.durationFormatted}`
+    ).join('\n')
+    const kws = keywords.slice(0, 15).map(k => k.word).join(', ')
+    videoContext = `
+
+CONTEXTO DA PESQUISA ATUAL (${game} — ${regionCode}):
+${lines}
+
+KEYWORDS MAIS FREQUENTES: ${kws || 'nenhuma ainda'}
+
+Use esses dados ao responder. O usuário pode perguntar sobre esses vídeos específicos, pedir comparações, ideias baseadas nesses resultados, etc.`
+  }
+
   const genAI = new GoogleGenerativeAI(API_KEY)
   const model = genAI.getGenerativeModel({
     model: MODEL_NAME,
-    systemInstruction: 'Você é um assistente especialista em YouTube Roblox no Brasil. Ajude criadores a crescer no YouTube com dicas práticas sobre títulos, tags, algoritmo e estratégia de conteúdo. Responda sempre em português brasileiro de forma direta e útil.'
+    systemInstruction: `Você é um assistente especialista em YouTube Roblox no Brasil. Ajude criadores a crescer no YouTube com dicas práticas sobre títulos, tags, algoritmo e estratégia de conteúdo. Responda sempre em português brasileiro de forma direta e útil.${videoContext}`
   })
 
+  // Remove a última mensagem (enviada via sendMessage)
+  // Corta mensagens 'model' do início — API exige que o histórico comece com 'user'
+  const trimmed = history.slice(0, -1)
+  const firstUser = trimmed.findIndex(m => m.role === 'user')
+  const apiHistory = firstUser >= 0 ? trimmed.slice(firstUser) : []
+
   const chat = model.startChat({
-    history: history.slice(0, -1).map(m => ({
-      role: m.role === 'model' ? 'model' : 'user',
-      parts: m.parts
-    })),
+    history: apiHistory.map(m => ({ role: m.role, parts: m.parts })),
     generationConfig: { temperature: 0.8, maxOutputTokens: 1500, topP: 0.95 }
   })
 

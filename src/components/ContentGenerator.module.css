@@ -150,3 +150,18 @@ textarea {
   text-align: center;
   gap: 16px;
 }
+
+.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.ytLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #66a4db;
+  text-decoration: none;
+  margin-top: 4px;
+  transition: color 0.15s;
+}
+.ytLink:hover { color: #4f8fc7; text-decoration: underline; }

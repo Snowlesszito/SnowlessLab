@@ -1,10 +1,10 @@
 // src/components/AnalyticsDashboard.jsx
-import { useEffect, useState, useMemo } from 'react'
-import { TrendingUp, Users, Target, Loader, RefreshCw, AlertTriangle, Star, BarChart2, Award, ArrowLeft, Eye, ThumbsUp, MessageSquare, Clock, Zap, Sparkles, LogIn, LogOut, CheckCircle, Watch } from 'lucide-react'
+import { useEffect, useState, useMemo, useRef } from 'react'
+import { TrendingUp, Users, Target, Loader, RefreshCw, AlertTriangle, Star, BarChart2, Award, ArrowLeft, Eye, ThumbsUp, MessageSquare, Clock, Zap, Sparkles, LogIn, LogOut, CheckCircle, Watch, Bot, Send, ChevronDown, ChevronUp, Trash2 } from 'lucide-react'
 import { getChannelStats, getRecentVideos, formatViews, formatDate } from '../services/youtube'
 import { startOAuth, extractTokenFromUrl, getToken, clearToken } from '../services/googleAuth'
 import { fetchOverview, fetchDailyViews, fetchTrafficSources, TRAFFIC_LABELS, fmtWatchTime, fmtDuration } from '../services/youtubeAnalytics'
-import { analyzeSingleVideo } from '../services/gemini'
+import { analyzeSingleVideo, chatWithChannelAI } from '../services/gemini'
 import styles from './AnalyticsDashboard.module.css'
 
 // ── Score helpers ──────────────────────────────────────────────────────────
@@ -371,6 +371,72 @@ function StatCard({ icon, label, value, color, sub }) {
   )
 }
 
+// ── Ask Canal ─────────────────────────────────────────────────────────────
+const CHANNEL_CHAT_KEY = 'channel_chat_history'
+const CHANNEL_INIT_MSG = { role: 'model', parts: [{ text: 'Olá! Sou seu analista de canal. Pergunte sobre performance, padrões dos seus vídeos ou sugestões de melhoria.' }] }
+
+function ChannelChat({ stats, videos, niche }) {
+  const [open,     setOpen]     = useState(false)
+  const [messages, setMessages] = useState(() => {
+    try { const s = localStorage.getItem(CHANNEL_CHAT_KEY); return s ? JSON.parse(s) : [CHANNEL_INIT_MSG] } catch { return [CHANNEL_INIT_MSG] }
+  })
+  const [input,   setInput]   = useState('')
+  const [loading, setLoading] = useState(false)
+  const scrollRef = useRef(null)
+
+  useEffect(() => {
+    try { localStorage.setItem(CHANNEL_CHAT_KEY, JSON.stringify(messages)) } catch {}
+  }, [messages])
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight)
+  }, [messages, open])
+
+  const send = async (e) => {
+    e.preventDefault()
+    if (!input.trim() || loading) return
+    const userMsg = { role: 'user', parts: [{ text: input }] }
+    const history = [...messages, userMsg]
+    setMessages(history)
+    setInput('')
+    setLoading(true)
+    try {
+      const reply = await chatWithChannelAI(history, { stats, videos, niche })
+      setMessages([...history, { role: 'model', parts: [{ text: reply }] }])
+    } catch (err) {
+      setMessages([...history, { role: 'model', parts: [{ text: 'Erro: ' + err.message }] }])
+    }
+    setLoading(false)
+  }
+
+  return (
+    <div className={styles.askCanalWrap}>
+      <button className={styles.askCanalToggle} onClick={() => setOpen(v => !v)}>
+        <Bot size={15} /> Ask Canal — Pergunte sobre seu canal
+        {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+      </button>
+
+      {open && (
+        <div className={styles.askCanalBody}>
+          <div className={styles.askCanalMessages} ref={scrollRef}>
+            {messages.map((m, i) => (
+              <div key={i} className={m.role === 'user' ? styles.askUserRow : styles.askBotRow}>
+                <div className={styles.askBubble}>{m.parts[0].text}</div>
+              </div>
+            ))}
+            {loading && <div className={styles.askBotRow}><Loader className={styles.spinSmall} size={14} /></div>}
+          </div>
+          <form className={styles.askCanalInput} onSubmit={send}>
+            <button type="button" className={styles.askClear} onClick={() => setMessages([CHANNEL_INIT_MSG])} title="Limpar"><Trash2 size={13} /></button>
+            <input value={input} onChange={e => setInput(e.target.value)} placeholder="Ex: qual meu vídeo com melhor engajamento?" />
+            <button type="submit" disabled={loading}><Send size={14} /></button>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Componente principal ───────────────────────────────────────────────────
 export function AnalyticsDashboard({ channelHandle = '@Snowlessweasel', channelNiche = 'horror' }) {
   const [stats, setStats]         = useState(null)
@@ -584,6 +650,9 @@ export function AnalyticsDashboard({ channelHandle = '@Snowlessweasel', channelN
           })}
         </div>
       )}
+
+      {/* Ask Canal */}
+      {videos.length > 0 && <ChannelChat stats={stats} videos={videos} niche={channelNiche} />}
     </div>
   )
 }
